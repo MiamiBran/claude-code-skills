@@ -129,13 +129,19 @@ def download_images(image_urls: list, attachments_dir: Path) -> list:
         filename = f"{i:02d}-image.jpg"
         filepath = attachments_dir / filename
 
-        cmd = ["curl", "-sL", url, "-o", str(filepath)]
+        tmp = filepath.with_suffix(".part")
+        cmd = ["curl", "-fsSL", "--max-time", "45", "--proto", "=https",
+               "--max-filesize", "25000000", url, "-o", str(tmp)]
         result = subprocess.run(cmd, capture_output=True)
 
-        if result.returncode == 0 and filepath.exists() and filepath.stat().st_size > 0:
+        payload = tmp.read_bytes() if result.returncode == 0 and tmp.exists() else b""
+        if payload.startswith(b"\xff\xd8\xff") and payload.endswith(b"\xff\xd9"):
+            tmp.replace(filepath)
             local_paths.append(f"attachments/{attachments_dir.name}/{filename}")
             print(f"  ✓ {filename}")
         else:
+            tmp.unlink(missing_ok=True)
+            local_paths.append(None)  # Preserve alignment after a failed download.
             print(f"  ✗ Failed: {filename}")
 
     return local_paths
@@ -144,10 +150,13 @@ def download_images(image_urls: list, attachments_dir: Path) -> list:
 def replace_image_urls(text: str, image_urls: list, local_paths: list) -> str:
     """Replace remote image URLs with local paths in markdown text."""
     for remote_url, local_path in zip(image_urls, local_paths):
+        if not local_path:
+            continue
         # Extract base URL pattern
         base_url = remote_url.split('?')[0].replace('?format=jpg&name=large', '')
         # Replace all variations of this URL
-        pattern = re.escape(base_url) + r'(\?[^\)]*)?'
+        pattern = re.escape(base_url) + r'(?=[?\s)"\x27]|$)(\?[^\s)"\x27]*)?'
+
         text = re.sub(pattern, local_path, text)
     return text
 
@@ -264,9 +273,12 @@ def main():
     md_path = output_dir / md_filename
     md_path.write_text(md_content, encoding="utf-8")
 
-    print(f"\n✓ Saved: {md_path}")
-    if local_paths:
-        print(f"✓ Images: {attachments_dir} ({len(local_paths)} downloaded)")
+    saved = sum(bool(path) for path in local_paths)
+    print(f"Saved: {md_path} | JPEGs: {saved}/{len(image_urls)} detected")
+    if not text.strip() or not image_urls or saved != len(image_urls):
+        print("Incomplete or unverified capture. Check article body and media.",
+              file=sys.stderr)
+        sys.exit(2)
 
     return md_path
 
