@@ -28,3 +28,26 @@ If retrieval fails, preserve the user's intent with the link, report the actual 
 Use `uv run --with pyyaml python scripts/fetch_article.py URL DIRECTORY` only when the structured reader lacks content, the source is public, both twitter-cli and Jina are permitted, and the user has authorized any required account access. This path contacts Jina and may use local authentication through twitter-cli. It attempts JPEG conversion and only checks signatures. Inspect the results independently. Exit 2 means no body, no detected images or a failed image download. A genuine text-only article can trigger this. Keep fallback files separate and compare their order with source.json.
 
 For ordinary short posts, keep the existing text-only helper when images are not needed. Do not count linked images as locally saved or reviewed.
+
+### Existing short post and batch tools
+
+Use `python scripts/fetch_tweet.py URL [OUTPUT_FILE]` for one text-only post and `scripts/fetch_tweets.sh URL1 URL2 ...` for a batch. Both use Jina. Preserve their existing output locations. If the response has no Markdown body or contains a refusal message, report it as unavailable even if the request exited successfully.
+
+## twitter-cli's 500-item ceiling belongs to the tool, not to X
+
+This skill reads metadata through `twitter-cli`, so the tool's own limits apply.
+`twitter bookmarks` and the other timeline commands stop at 500 items however
+the config is written. That ceiling is a module constant in the client:
+`_ABSOLUTE_MAX_COUNT = 500` in `twitter_cli/client.py`, applied as
+`min(maxCount, 500)` when the client is constructed. Both lines read from
+version 0.8.5. X's own bookmark timeline goes far deeper than that.
+
+Two consequences are easy to get wrong:
+
+- A run that stops at exactly 500 stopped on its own counter and never reached
+  the point of reading the next cursor. "The platform gave no further page" and
+  "my loop finished" are different claims, and only the first one is evidence.
+  A round number is a reason to look closer, not a boundary.
+- `maxCount` has to sit under the `rateLimit:` section of the config. Put it
+  under `fetch:` and the client ignores it without any message, falling back to
+  200.
